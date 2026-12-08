@@ -38,21 +38,21 @@ public:
     virtual ~Solver() = default;
 
     // Solve graph optimization problem.
-    bool Solve(bool use_prior = false);
+    bool Solve();
 
     // Initialize solver init value with first incremental function and so on.
     virtual void InitializeSolver() = 0;
 
     // Construct incremental function, Hx = b or Jx = -r.
     // Hx = b is default.
-    virtual void ConstructIncrementalFunction(bool use_prior = false);
+    virtual void ConstructIncrementalFunction();
 
     // Solve Hx=b, or Jx=-r, in order to get delta parameters.
     virtual void SolveIncrementalFunction() = 0;
 
     // Update or rollback all vertices and prior.
-    void UpdateParameters(bool use_prior = false);
-    void RollBackParameters(bool use_prior = false);
+    void UpdateParameters();
+    void RollBackParameters();
 
     // Check if one update step is valid.
     virtual bool IsUpdateValid(Scalar min_allowed_gain_rate = 0) = 0;
@@ -92,6 +92,9 @@ private:
     void SolvePcg(const TMat<Scalar> &A, const TVec<Scalar> &b, TVec<Scalar> &x);
     // Eliminate degeneracy of the linear system.
     void EliminateDegeneracy(const TMat<Scalar> &A, TVec<Scalar> &x);
+
+protected:
+    bool incremental_function_valid_ = true;
 
 private:
     // General options for solver.

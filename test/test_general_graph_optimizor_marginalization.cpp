@@ -165,7 +165,7 @@ int main(int argc, char **argv) {
     Marginalizor<Scalar> marger;
     marger.problem() = &problem;
     marger.options().kSortDirection = Marginalizor<Scalar>::SortMargedVerticesDirection::kSortAtBack;
-    marger.Marginalize(vertices_to_be_marged, false);
+    marger.Marginalize(vertices_to_be_marged);
 
     // Show result.
     ReportInfo("Marginalize residual squared norm is " << marger.problem()->prior_residual().squaredNorm() << ", cost of problem is "

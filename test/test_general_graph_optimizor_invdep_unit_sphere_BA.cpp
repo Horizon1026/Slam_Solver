@@ -150,7 +150,7 @@ int main(int argc, char **argv) {
 
     TickTock tick_tock;
     tick_tock.TockTickInMillisecond();
-    solver.Solve(false);
+    solver.Solve();
     ReportInfo("[Ticktock] Solve cost time " << tick_tock.TockTickInMillisecond() << " ms");
 
 // Show optimization result.

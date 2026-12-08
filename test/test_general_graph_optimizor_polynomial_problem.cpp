@@ -98,14 +98,15 @@ void RunSolverTest(const std::string &name, const TVec3<Scalar> &ground_truth, s
     // Create solver, apply optional configuration, then solve.
     SolverType solver;
     solver.problem() = &problem;
+    problem.options().kUsePrior = true;
     if (configure) {
         configure(solver);
     }
-    solver.Solve(true);
+    solver.Solve();
 
     // Extract and record result.
     TVec3<Scalar> result = TVec3<Scalar>(vertices[0]->param()(0), vertices[1]->param()(0), vertices[2]->param()(0));
-    results.push_back({name, result, problem.ComputeResidualForAllEdges(true)});
+    results.push_back({name, result, problem.ComputeResidualForAllEdges()});
     ReportInfo(name << " solve result is " << LogVec(result));
 }
 

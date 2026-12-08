@@ -30,8 +30,7 @@ public:
 
     // Remove the component of dx along the supplied directions.
     template <typename DirectionsDerived, typename IncrementDerived>
-    static void RemoveStateIncrementAlongDirections(const Eigen::MatrixBase<DirectionsDerived> &directions,
-                                                   Eigen::MatrixBase<IncrementDerived> &dx) {
+    static void RemoveStateIncrementAlongDirections(const Eigen::MatrixBase<DirectionsDerived> &directions, Eigen::MatrixBase<IncrementDerived> &dx) {
         static_assert(std::is_same_v<Scalar, typename IncrementDerived::Scalar>, "Increment must use the filter scalar");
         static_assert(std::is_floating_point_v<Scalar>, "State increments must use a real floating-point scalar");
         static_assert(std::is_same_v<Scalar, typename DirectionsDerived::Scalar>, "Directions and increment must use the same scalar");

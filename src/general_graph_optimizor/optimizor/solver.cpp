@@ -13,10 +13,11 @@ template class Solver<double>;
 
 /* Class Solver Definition. */
 template <typename Scalar>
-bool Solver<Scalar>::Solve(bool use_prior) {
+bool Solver<Scalar>::Solve() {
     if (problem_ == nullptr) {
         return false;
     }
+    incremental_function_valid_ = true;
     float time_cost = 0.0f;
     slam_utility::TickTock timer;
     timer.TockTickInSecond();
@@ -24,28 +25,32 @@ bool Solver<Scalar>::Solve(bool use_prior) {
     // Sort all vertices, determine their location in incremental function.
     problem_->SortVertices(false);
     // Linearize the non-linear problem, construct incremental function.
-    cost_at_latest_step_ = problem_->ComputeResidualForAllEdges(use_prior);
+    cost_at_latest_step_ = problem_->ComputeResidualForAllEdges();
     problem_->ComputeJacobiansForAllEdges();
-    ConstructIncrementalFunction(use_prior);
+    ConstructIncrementalFunction();
+    RETURN_FALSE_IF(!incremental_function_valid_);
     // Initialize solver.
     InitializeSolver();
+    RETURN_FALSE_IF(!incremental_function_valid_);
 
     for (int32_t iter = 0; iter < options_.kMaxIteration; ++iter) {
         // Solve function to get increment of all parameters.
         SolveIncrementalFunction();
+        RETURN_FALSE_IF(!incremental_function_valid_);
         // Update all parameters.
-        UpdateParameters(use_prior);
+        UpdateParameters();
         // Recompute residual after update.
-        cost_at_latest_step_ = problem_->ComputeResidualForAllEdges(use_prior);
+        cost_at_latest_step_ = problem_->ComputeResidualForAllEdges();
         // If this step is valid, perpare for next iteration.
         if (IsUpdateValid()) {
             cost_at_linearized_point_ = cost_at_latest_step_;
             if (!options_.kOnlyUseFirstEstimatedJacobian) {
                 problem_->ComputeJacobiansForAllEdges();
             }
-            ConstructIncrementalFunction(use_prior);
+            ConstructIncrementalFunction();
+            RETURN_FALSE_IF(!incremental_function_valid_);
         } else {
-            RollBackParameters(use_prior);
+            RollBackParameters();
         }
 
         // If converged, the iteration can be stopped now.
@@ -65,32 +70,38 @@ bool Solver<Scalar>::Solve(bool use_prior) {
 
 // Construct incremental function, Hx = b or Jx = -r.
 template <typename Scalar>
-void Solver<Scalar>::ConstructIncrementalFunction(bool use_prior) {
-    problem_->ConstructFullSizeHessianAndBias(use_prior);
+void Solver<Scalar>::ConstructIncrementalFunction() {
+    problem_->ConstructFullSizeHessianAndBias();
 }
 
 // Update or rollback all vertices and prior.
 template <typename Scalar>
-void Solver<Scalar>::UpdateParameters(bool use_prior) {
+void Solver<Scalar>::UpdateParameters() {
     // Update and backup all vertices.
     problem_->UpdateAllVertices(dx_);
 
     // Update and backup prior information.
-    if (use_prior && problem_->prior_hessian().rows() > 0) {
+    if (problem_->options().kUsePrior && (problem_->prior_jacobian().rows() > 0 || problem_->prior_hessian().rows() > 0)) {
         prior_bias_backup_ = problem_->prior_bias();
         prior_residual_backup_ = problem_->prior_residual();
-        problem_->prior_bias() -= problem_->prior_hessian() * dx_.head(problem_->prior_hessian().cols());
-        problem_->prior_residual() = -problem_->prior_jacobian_t_inv() * problem_->prior_bias();
+        if (problem_->prior_hessian().rows() > 0) {
+            problem_->prior_bias() -= problem_->prior_hessian() * dx_.head(problem_->prior_hessian().cols());
+        }
+        if (problem_->prior_jacobian().rows() > 0) {
+            problem_->prior_residual() += problem_->prior_jacobian() * dx_.head(problem_->prior_jacobian().cols());
+        } else {
+            problem_->prior_residual() = -problem_->prior_jacobian_t_inv() * problem_->prior_bias();
+        }
     }
 }
 
 template <typename Scalar>
-void Solver<Scalar>::RollBackParameters(bool use_prior) {
+void Solver<Scalar>::RollBackParameters() {
     // Roll back all vertices.
     problem_->RollBackAllVertices();
 
     // Roll back prior information.
-    if (use_prior && problem_->prior_hessian().rows() > 0) {
+    if (problem_->options().kUsePrior && (problem_->prior_jacobian().rows() > 0 || problem_->prior_hessian().rows() > 0)) {
         problem_->prior_bias() = prior_bias_backup_;
         problem_->prior_residual() = prior_residual_backup_;
     }

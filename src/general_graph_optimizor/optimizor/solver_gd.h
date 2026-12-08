@@ -28,7 +28,7 @@ public:
     virtual void InitializeSolver() override;
 
     // Construct incremental function: use J and r directly (instead of H and b).
-    virtual void ConstructIncrementalFunction(bool use_prior = false) override;
+    virtual void ConstructIncrementalFunction() override;
 
     // Compute gradient from J and r, then apply gradient descent step.
     virtual void SolveIncrementalFunction() override;

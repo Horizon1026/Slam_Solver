@@ -22,31 +22,41 @@ void SolverGd<Scalar>::InitializeSolver() {
 }
 
 template <typename Scalar>
-void SolverGd<Scalar>::ConstructIncrementalFunction(bool use_prior) {
+void SolverGd<Scalar>::ConstructIncrementalFunction() {
     // Override the base class to construct the full Jacobian and residual
     // instead of the Hessian and bias. This gives us direct access to J and r
     // for computing the gradient g = J^T * r.
-    this->problem()->ConstructFullSizeJacobianAndResidual(use_prior);
+    this->incremental_function_valid_ = this->problem()->ConstructFullSizeJacobianAndResidual();
 }
 
 template <typename Scalar>
 void SolverGd<Scalar>::SolveIncrementalFunction() {
     auto &jacobian = this->problem()->jacobian();
     auto &residual = this->problem()->residual();
-    const int32_t param_size = jacobian.cols();
+    const int32_t dense_size = jacobian.cols();
+    const int32_t param_size = this->problem()->full_size_of_dense_vertices() + this->problem()->full_size_of_sparse_vertices();
 
-    if (param_size == 0) {
-        this->dx().setZero(0);
+    if (!this->problem()->jacobian_residual_system().valid || param_size == 0) {
+        this->dx().setZero(param_size);
         return;
     }
 
     // Compute gradient directly from Jacobian and residual: g = J^T * r.
     // This avoids constructing the full Hessian (J^T * J).
-    const TVec<Scalar> gradient = jacobian.transpose() * residual;
+    TVec<Scalar> gradient = TVec<Scalar>::Zero(param_size);
+    gradient.head(dense_size).noalias() = jacobian.transpose() * residual;
 
     // Compute column norms of Jacobian for diagonal preconditioning.
     // diag_JtJ_i = ||J(:,i)||^2 = (J^T * J)_{ii}
-    const TVec<Scalar> diag_JtJ = jacobian.colwise().squaredNorm();
+    TVec<Scalar> diag_JtJ = TVec<Scalar>::Zero(param_size);
+    diag_JtJ.head(dense_size) = jacobian.colwise().squaredNorm().transpose();
+    for (const auto &block: this->problem()->jacobian_residual_system().sparse_blocks) {
+        const int32_t index = block.vertex->ColIndex();
+        const int32_t dimension = block.vertex->GetIncrementDimension();
+        const auto sparse_jacobian = block.factor.leftCols(dimension);
+        gradient.segment(index, dimension).noalias() = sparse_jacobian.transpose() * block.factor.rightCols(1);
+        diag_JtJ.segment(index, dimension) = sparse_jacobian.colwise().squaredNorm().transpose();
+    }
 
     // Gradient descent step with diagonal scaling:
     // The gradient g = J^T * r is the direction of steepest ascent.

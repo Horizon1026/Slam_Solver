@@ -22,9 +22,12 @@ public:
     SolverLm(): Solver<Scalar>() {}
     virtual ~SolverLm() = default;
 
+    virtual void ConstructIncrementalFunction() override;
+
     // Initialize solver init value with first incremental function and so on.
     virtual void InitializeSolver() override;
 
+    // Jacobian/residual uses QR, or SVD when selected.
     // Solve Hx=b, or Jx=-r, in order to get delta parameters.
     virtual void SolveIncrementalFunction() override;
 
@@ -36,19 +39,21 @@ public:
 
     // Const reference for member variables.
     const SubOptions &sub_options() const { return sub_options_; }
+    const Scalar &lambda() const { return lambda_; }
+    const Scalar &gain_ratio() const { return gain_ratio_; }
 
 private:
+    void EliminateJacobianDegeneracy(const TMat<Scalar> &jacobian, TVec<Scalar> &increment) const;
+
     // Options for LM solver.
     SubOptions sub_options_;
 
     // Parameters of LM solver.
     Scalar lambda_ = 0;
     Scalar v_ = 0;
-    TVec<Scalar> diagnal_of_hessian_;
+    Scalar gain_ratio_ = 0;
 
     // Parameters of schur complement.
-    TMat<Scalar> reverse_hessian_;
-    TVec<Scalar> reverse_bias_;
     TVec<Scalar> reverse_dx_;
     TVec<Scalar> marg_bias_;
     TVec<Scalar> marg_dx_;

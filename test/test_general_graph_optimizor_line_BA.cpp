@@ -255,7 +255,7 @@ int main(int argc, char **argv) {
     solver.problem() = &problem;
     solver.options().kEnableDegenerateElimination = true;
     TickTock tick_tock;
-    solver.Solve(false);
+    solver.Solve();
     ReportInfo("[Ticktock] Solve cost time " << tick_tock.TockTickInMillisecond() << " ms");
 
     // Show optimization result.
