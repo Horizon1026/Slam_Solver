@@ -234,7 +234,7 @@ int main(int argc, char **argv) {
     obv.block(0, 0, 3, 1) = all_camera_ex_pos[0]->param();
     obv.block(3, 0, 4, 1) = all_camera_ex_rot[0]->param();
     prior_edges[0]->observation() = obv;
-    prior_edges[0]->information() = TMat6<Scalar>::Identity() * 1e6;
+    prior_edges[0]->SetInformation(TMat6<Scalar>::Identity() * 1e6);
     prior_edges[0]->SelfCheck();
 
     // Fix first two camera pos.

@@ -36,9 +36,12 @@ public:
     TMat<Scalar> &GetJacobian(uint32_t index) { return jacobians_[index]; }
     const std::vector<TMat<Scalar>> &GetJacobians() const { return jacobians_; }
 
+    // Set information or its square root (Omega = S^T S).
+    void SetInformation(const TMat<Scalar> &information);
+    void SetSquareRootInformation(const TMat<Scalar> &sqrt_information);
+
     // Reference for member variables.
     TVec<Scalar> &residual() { return residual_; }
-    TMat<Scalar> &information() { return information_; }
     TMat<Scalar> &observation() { return observation_; }
     std::unique_ptr<Kernel<Scalar>> &kernel() { return kernel_; }
     std::string &name() { return name_; }
@@ -46,6 +49,7 @@ public:
     // Const reference for member variables.
     const TVec<Scalar> &residual() const { return residual_; }
     const TMat<Scalar> &information() const { return information_; }
+    const TMat<Scalar> &sqrt_information() const { return sqrt_information_; }
     const TMat<Scalar> &observation() const { return observation_; }
     const std::unique_ptr<Kernel<Scalar>> &kernel() const { return kernel_; }
     const std::string &name() const { return name_; }
@@ -76,6 +80,8 @@ private:
 
     // Information matrix for residual.
     TMat<Scalar> information_ = TMat3<Scalar>::Identity();
+    // Square-root information for whitening.
+    TMat<Scalar> sqrt_information_ = TMat3<Scalar>::Identity();
 
     // Observation for this edge. This can be varible in ComputeResidual() by using SetObservation().
     TMat<Scalar> observation_ = TVec3<Scalar>::Zero();

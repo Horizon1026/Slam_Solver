@@ -27,10 +27,7 @@ public:
     // Initialize solver init value with first incremental function and so on.
     virtual void InitializeSolver() override;
 
-    // Construct incremental function: use J and r directly (instead of H and b).
-    virtual void ConstructIncrementalFunction() override;
-
-    // Compute gradient from J and r, then apply gradient descent step.
+    // Compute the diagonally scaled gradient step.
     virtual void SolveIncrementalFunction() override;
 
     // Check if one update step is valid.

@@ -1,6 +1,7 @@
 #include "solver_gn.h"
 
 #include "slam_log_reporter.h"
+#include "slam_operations.h"
 
 namespace slam_solver {
 
@@ -25,40 +26,9 @@ void SolverGn<Scalar>::InitializeSolver() {
 
 template <typename Scalar>
 void SolverGn<Scalar>::SolveIncrementalFunction() {
-    auto &hessian = this->problem()->hessian();
-    auto &bias = this->problem()->bias();
-    const int32_t hessian_size = hessian.rows();
-
-    if (hessian_size == 0) {
-        this->dx().setZero(0);
-        return;
-    }
-
-    // Solve Gauss-Newton incremental function: H * dx_gn = bias
-    const int32_t reverse = this->problem()->full_size_of_dense_vertices();
-    const int32_t marg = this->problem()->full_size_of_sparse_vertices();
-
-    if (marg == 0) {
-        // Directly solve the incremental function.
-        this->SolveLinearlizedFunction(hessian, bias, dx_gn_);
-    } else {
-        dx_gn_.resize(hessian_size);
-
-        // Firstly solve dense parameters.
-        this->problem()->MarginalizeSparseVerticesInHessianAndBias(reverse_hessian_, reverse_bias_);
-        reverse_dx_.resize(reverse);
-        this->SolveLinearlizedFunction(reverse_hessian_, reverse_bias_, reverse_dx_);
-        dx_gn_.head(reverse) = reverse_dx_;
-
-        // Secondly solve sparse parameters.
-        marg_bias_ = bias.tail(marg) - hessian.block(reverse, 0, marg, reverse) * reverse_dx_;
-        for (const auto &vertex: this->problem()->sparse_vertices()) {
-            const int32_t index = vertex->ColIndex();
-            const int32_t dim = vertex->GetIncrementDimension();
-            this->SolveLinearlizedFunction(hessian.block(index, index, dim, dim), marg_bias_.segment(index - reverse, dim), marg_dx_);
-            dx_gn_.segment(index, dim) = marg_dx_;
-        }
-    }
+    // Compute the Gauss-Newton increment.
+    this->incremental_function_valid() = this->ComputeLinearlizedIncrementalFunction(Scalar(0), dx_gn_);
+    RETURN_IF(!this->incremental_function_valid());
 
     // Apply step scale (for backtracking line search).
     this->dx() = step_scale_ * dx_gn_;

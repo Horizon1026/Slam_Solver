@@ -2,25 +2,32 @@
 
 #include "slam_operations.h"
 
+#include "algorithm"
 #include "cmath"
 #include "unordered_map"
 
 #ifdef ENABLE_TBB_PARALLEL
-#include "tbb/tbb.h"
+#include "tbb/blocked_range.h"
+#include "tbb/parallel_for.h"
+#include "tbb/parallel_reduce.h"
+#include "tbb/spin_rw_mutex.h"
 #endif
 
 namespace slam_solver {
 
 // Construct incremental function with full size.
 template <typename Scalar>
-void Graph<Scalar>::ConstructFullSizeHessianAndBias() {
-    linearization_valid_ = false;
-    damping_diagonal_valid_ = false;
-    damped_system_.valid = false;
+bool Graph<Scalar>::ConstructFullSizeHessianAndBias() {
+    // Reset the linearized system.
+    InvalidateLinearizedSystem();
+    linearized_system_.jacobian.resize(0, 0);
+    linearized_system_.residual.resize(0);
+    linearized_system_.sparse_factors.clear();
+
     // H = sum J_i^T W_i J_i, b = -sum J_i^T W_i r_i; W_i = rho'(s_i) Omega_i.
     const int32_t size = full_size_of_dense_vertices_ + full_size_of_sparse_vertices_;
-    hessian_.setZero(size, size);
-    bias_.setZero(size);
+    linearized_system_.hessian.setZero(size, size);
+    linearized_system_.bias.setZero(size);
 
 #ifdef ENABLE_TBB_PARALLEL
     using MutexType = tbb::spin_rw_mutex;
@@ -89,10 +96,12 @@ void Graph<Scalar>::ConstructFullSizeHessianAndBias() {
 
                         // Fill hessian diagnal with J.t * S * w * J.
                         sub_hessian = Jt_S_w * jacobians_in_edge[j];
-                        (*lockers)[col_index_j]->lock();
+                        // Lock vertex pairs in a fixed column order.
+                        const uint32_t locker_index = std::max(col_index_i, col_index_j);
+                        (*lockers)[locker_index]->lock();
                         hessian.block(col_index_i, col_index_j, dim_i, dim_j).noalias() += sub_hessian;
                         hessian.block(col_index_j, col_index_i, dim_j, dim_i).noalias() += sub_hessian.transpose();
-                        (*lockers)[col_index_j]->unlock();
+                        (*lockers)[locker_index]->unlock();
                     }
                 }
             }
@@ -100,7 +109,7 @@ void Graph<Scalar>::ConstructFullSizeHessianAndBias() {
     };
 
     // Parallel do construction.
-    Reductor r(&edges_, hessian_, bias_, &lockers_for_hessian);
+    Reductor r(&edges_, linearized_system_.hessian, linearized_system_.bias, &lockers_for_hessian);
     tbb::parallel_reduce(tbb::blocked_range<uint32_t>(0, edges_.size()), r);
 #else   // ENABLE_TBB_PARALLEL
 
@@ -124,11 +133,11 @@ void Graph<Scalar>::ConstructFullSizeHessianAndBias() {
             Jt_S_w = jacobians_in_edge[i].transpose() * edge->information() * edge->kernel()->y(1);
 
             // Fill bias with J.t * S * w * r.
-            bias_.segment(col_index_i, dim_i).noalias() -= Jt_S_w * edge->residual();
+            linearized_system_.bias.segment(col_index_i, dim_i).noalias() -= Jt_S_w * edge->residual();
 
             // Fill hessian diagnal with J.t * S * w * J.
             sub_hessian = Jt_S_w * jacobians_in_edge[i];
-            hessian_.block(col_index_i, col_index_i, dim_i, dim_i).noalias() += sub_hessian;
+            linearized_system_.hessian.block(col_index_i, col_index_i, dim_i, dim_i).noalias() += sub_hessian;
 
             for (uint32_t j = i + 1; j < vertex_num; ++j) {
                 CONTINUE_IF(vertices_in_edge[j]->IsFixed());
@@ -137,8 +146,8 @@ void Graph<Scalar>::ConstructFullSizeHessianAndBias() {
 
                 // Fill hessian diagnal with J.t * S * w * J.
                 sub_hessian = Jt_S_w * jacobians_in_edge[j];
-                hessian_.block(col_index_i, col_index_j, dim_i, dim_j).noalias() += sub_hessian;
-                hessian_.block(col_index_j, col_index_i, dim_j, dim_i).noalias() += sub_hessian.transpose();
+                linearized_system_.hessian.block(col_index_i, col_index_j, dim_i, dim_j).noalias() += sub_hessian;
+                linearized_system_.hessian.block(col_index_j, col_index_i, dim_j, dim_i).noalias() += sub_hessian.transpose();
             }
         }
     }
@@ -164,115 +173,140 @@ void Graph<Scalar>::ConstructFullSizeHessianAndBias() {
         }
 
         // Add prior information on incremantal function.
-        hessian_.topLeftCorner(tmp_prior_hessian.rows(), tmp_prior_hessian.cols()).noalias() += tmp_prior_hessian;
-        bias_.head(tmp_prior_bias.rows()).noalias() += tmp_prior_bias;
+        linearized_system_.hessian.topLeftCorner(tmp_prior_hessian.rows(), tmp_prior_hessian.cols()).noalias() += tmp_prior_hessian;
+        linearized_system_.bias.head(tmp_prior_bias.rows()).noalias() += tmp_prior_bias;
     }
-    linearization_diagonal_ = hessian_.diagonal();
-    linearization_type_ = LinearSystemType::kHessianBias;
-    linearization_valid_ = linearization_diagonal_.allFinite();
+
+    // Store the linearization diagonal.
+    linearized_system_.diagonal = linearized_system_.hessian.diagonal();
+    linearized_system_.valid = linearized_system_.diagonal.allFinite();
+    return linearized_system_.valid;
 }
 
-// Marginalize sparse vertices in incremental function.
+// Dampen and reduce the supplied Hessian system.
 template <typename Scalar>
-void Graph<Scalar>::MarginalizeSparseVerticesInHessianAndBias(TMat<Scalar> &hessian, TVec<Scalar> &bias) {
-    damped_system_.valid = false;
-
-    // [Hdd Hds; Hsd Hss], [bd; bs]; Hss is block diagonal.
-    // Dense vertices should be kept, and sparse vertices should be marginalized.
-    const uint32_t reverse = full_size_of_dense_vertices_;
-    const uint32_t marg = full_size_of_sparse_vertices_;
-
-    // Calculate inverse of Hmm to get Hrm * Hmm_inv.
-    TMat<Scalar> Hrm_Hmm_inv = TMat<Scalar>::Zero(reverse, marg);
-#ifdef ENABLE_TBB_PARALLEL
-    tbb::parallel_for(tbb::blocked_range<uint32_t>(0, sparse_vertices_.size()), [&](tbb::blocked_range<uint32_t> range) {
-        for (uint32_t i = range.begin(); i < range.end(); ++i) {
-            auto &vertex = sparse_vertices_[i];
-            const int32_t index = vertex->ColIndex();
-            const int32_t dim = vertex->GetIncrementDimension();
-
-            const TMat<Scalar> &&sub_hessian = hessian_.block(index, index, dim, dim);
-            const TMat<Scalar> sub_hessian_inverse = sub_hessian.inverse();
-            if (std::fabs((sub_hessian * sub_hessian_inverse)(0, 0) - 1.0) < 0.1) {
-                Hrm_Hmm_inv.block(0, index - reverse, reverse, dim) = hessian_.block(0, index, reverse, dim) * sub_hessian_inverse;
-            } else {
-                Hrm_Hmm_inv.block(0, index - reverse, reverse, dim).setZero();
-            }
-        }
-    });
-#else   // ENABLE_TBB_PARALLEL
-    for (const auto &vertex: sparse_vertices_) {
-        const int32_t index = vertex->ColIndex();
-        const int32_t dim = vertex->GetIncrementDimension();
-
-        const TMat<Scalar> &&sub_hessian = hessian_.block(index, index, dim, dim);
-        const TMat<Scalar> sub_hessian_inverse = sub_hessian.inverse();
-        if (std::fabs((sub_hessian * sub_hessian_inverse)(0, 0) - 1.0) < 0.1) {
-            Hrm_Hmm_inv.block(0, index - reverse, reverse, dim) = hessian_.block(0, index, reverse, dim) * sub_hessian_inverse;
-        } else {
-            Hrm_Hmm_inv.block(0, index - reverse, reverse, dim).setZero();
-        }
-    }
-#endif  // end of ENABLE_TBB_PARALLEL
-
-    // H_red = Hdd - Hds Hss^-1 Hsd; b_red = bd - Hds Hss^-1 bs.
-    // Calculate schur complement.
-    // subH = Hrr - Hrm_Hmm_inv * Hmr.
-    // subb = br - Hrm_Hmm_inv * bm.
-    hessian = hessian_.block(0, 0, reverse, reverse) - Hrm_Hmm_inv * hessian_.block(reverse, 0, marg, reverse);
-    bias = bias_.segment(0, reverse) - Hrm_Hmm_inv * bias_.segment(reverse, marg);
-}
-
-template <typename Scalar>
-bool Graph<Scalar>::PrepareDampedHessianBiasSystem(Scalar lambda) {
+bool Graph<Scalar>::MarginalizeSparseVerticesInHessianAndBias(Scalar damp_lambda, TMat<Scalar> &hessian, TVec<Scalar> &bias) {
+    // Reset workspace and read system dimensions.
+    auto &work = damped_system_;
+    work.valid = false;
+    work.numerical_failure = false;
     const int32_t dense_size = full_size_of_dense_vertices_;
     const int32_t sparse_size = full_size_of_sparse_vertices_;
-    auto &work = damped_system_;
-    work.hessian = hessian_.topLeftCorner(dense_size, dense_size);
-    work.bias = bias_.head(dense_size);
-    for (int32_t i = 0; i < dense_size; ++i) {
-        work.hessian(i, i) += lambda * damping_diagonal_(i);
+    const int32_t full_size = dense_size + sparse_size;
+
+    // Check the input system and sparse ordering.
+    if (!std::isfinite(damp_lambda) || damp_lambda < Scalar(0) || hessian.rows() != full_size || hessian.cols() != full_size || bias.rows() != full_size ||
+        !hessian.allFinite() || !bias.allFinite()) {
+        ReportError("[Graph] Invalid full-size Hessian/bias system or damping coefficient.");
+        return false;
     }
-    work.sparse_hessians.resize(sparse_vertices_.size());
-    work.sparse_elimination.setZero(dense_size, sparse_size);
-    const auto prepare_sparse = [&](uint32_t i) {
+    int32_t sparse_column = dense_size;
+    for (const auto vertex: sparse_vertices_) {
+        if (vertex == nullptr || vertex->GetIncrementDimension() <= 0 || vertex->ColIndex() != sparse_column ||
+            vertex->GetIncrementDimension() > full_size - sparse_column) {
+            ReportError("[Graph] Sort vertices before Hessian/bias sparse elimination.");
+            return false;
+        }
+        sparse_column += vertex->GetIncrementDimension();
+    }
+    RETURN_FALSE_IF(sparse_column != full_size);
+
+    // Compute damping from the supplied Hessian diagonal.
+    TVec<Scalar> damping_diagonal;
+    if (damp_lambda > Scalar(0)) {
+        RETURN_FALSE_IF(!ComputeDampingDiagonal(hessian.diagonal(), damping_diagonal) ||
+                        (full_size > 0 && !std::isfinite(damp_lambda * damping_diagonal.maxCoeff())));
+    }
+
+    // Invalidate linearization data consumed in place.
+    if (&hessian == &linearized_system_.hessian || &bias == &linearized_system_.bias) {
+        InvalidateLinearizedSystem();
+    }
+
+    // Apply diagonal damping.
+    if (damp_lambda > Scalar(0)) {
+        hessian.diagonal().array() += damp_lambda * damping_diagonal.array();
+    }
+    RETURN_FALSE_IF(!hessian.allFinite());
+
+    // Prepare sparse elimination blocks.
+    work.all_damped_Hmm.resize(sparse_vertices_.size());
+    work.all_damped_Hmm_inv.resize(sparse_vertices_.size());
+    std::vector<uint8_t> block_valid(sparse_vertices_.size(), 1);
+    work.damped_Hrm_Hmm_inv.setZero(dense_size, sparse_size);
+    const auto PrepareSparseHrmHmminv = [&](uint32_t i) {
         const auto vertex = sparse_vertices_[i];
         const int32_t index = vertex->ColIndex();
         const int32_t dim = vertex->GetIncrementDimension();
-        auto &local_hessian = work.sparse_hessians[i];
-        local_hessian = hessian_.block(index, index, dim, dim);
-        for (int32_t j = 0; j < dim; ++j) {
-            local_hessian(j, j) += lambda * damping_diagonal_(index + j);
+        const auto local_hessian = hessian.block(index, index, dim, dim);
+        work.all_damped_Hmm[i] = local_hessian;
+        auto &inverse = work.all_damped_Hmm_inv[i];
+
+        // Retain accurate full-rank solves, including small diagonal blocks.
+        const auto ldlt = local_hessian.ldlt();
+        bool invertible = ldlt.info() == Eigen::Success && ldlt.isPositive();
+        if (invertible) {
+            inverse = ldlt.solve(TMat<Scalar>::Identity(dim, dim));
+            invertible = inverse.allFinite() &&
+                         (local_hessian * inverse).isApprox(TMat<Scalar>::Identity(dim, dim), Scalar(100) * dim * Eigen::NumTraits<Scalar>::epsilon());
         }
-        const TMat<Scalar> inverse = local_hessian.inverse();
-        if (std::fabs((local_hessian * inverse)(0, 0) - Scalar(1)) < Scalar(0.1)) {
-            work.sparse_elimination.middleCols(index - dense_size, dim).noalias() = hessian_.block(0, index, dense_size, dim) * inverse;
+
+        // Use one retained eigenspace for singular-block elimination and recovery.
+        if (!invertible) {
+            Eigen::SelfAdjointEigenSolver<TMat<Scalar>> eigen_solver(local_hessian);
+            if (eigen_solver.info() != Eigen::Success) {
+                block_valid[i] = 0;
+                return;
+            }
+            const auto &values = eigen_solver.eigenvalues();
+            const Scalar tolerance = Scalar(10) * dim * Eigen::NumTraits<Scalar>::epsilon() * values.cwiseAbs().maxCoeff();
+            if (values(0) < -tolerance) {
+                block_valid[i] = 0;
+                return;
+            }
+            TVec<Scalar> inverse_values(dim);
+            for (int32_t j = 0; j < dim; ++j) {
+                inverse_values(j) = values(j) > tolerance ? Scalar(1) / values(j) : Scalar(0);
+            }
+            inverse.noalias() = eigen_solver.eigenvectors() * inverse_values.asDiagonal() * eigen_solver.eigenvectors().transpose();
         }
+        block_valid[i] = inverse.allFinite();
+        work.damped_Hrm_Hmm_inv.middleCols(index - dense_size, dim).noalias() = hessian.block(0, index, dense_size, dim) * inverse;
     };
+
+    // Build sparse Hessian blocks and elimination products.
 #ifdef ENABLE_TBB_PARALLEL
     tbb::parallel_for(tbb::blocked_range<uint32_t>(0, sparse_vertices_.size()), [&](const tbb::blocked_range<uint32_t> &range) {
         for (uint32_t i = range.begin(); i < range.end(); ++i) {
-            prepare_sparse(i);
+            PrepareSparseHrmHmminv(i);
         }
     });
 #else
     for (uint32_t i = 0; i < sparse_vertices_.size(); ++i) {
-        prepare_sparse(i);
+        PrepareSparseHrmHmminv(i);
     }
 #endif
-    // H_red = Hdd(lambda) - Hds Hmm(lambda)^-1 Hsd.
+
+    // Report recoverable factorization failures before forming the Schur system.
+    work.numerical_failure = std::find(block_valid.begin(), block_valid.end(), 0) != block_valid.end();
+    RETURN_FALSE_IF(work.numerical_failure);
+
+    // Form the Schur complement before resizing.
     if (sparse_size > 0) {
-        work.hessian.noalias() -= work.sparse_elimination * hessian_.bottomLeftCorner(sparse_size, dense_size);
-        work.bias.noalias() -= work.sparse_elimination * bias_.tail(sparse_size);
+        hessian.topLeftCorner(dense_size, dense_size).noalias() -= work.damped_Hrm_Hmm_inv * hessian.bottomLeftCorner(sparse_size, dense_size);
+        bias.head(dense_size).noalias() -= work.damped_Hrm_Hmm_inv * bias.tail(sparse_size);
+        hessian.conservativeResize(dense_size, dense_size);
+        bias.conservativeResize(dense_size);
     }
-    return work.hessian.allFinite() && work.bias.allFinite();
+
+    work.damp_lambda = damp_lambda;
+    work.numerical_failure = !hessian.allFinite() || !bias.allFinite();
+    return !work.numerical_failure;
 }
 
-template bool Graph<float>::PrepareDampedHessianBiasSystem(float);
-template bool Graph<double>::PrepareDampedHessianBiasSystem(double);
-template void Graph<float>::ConstructFullSizeHessianAndBias();
-template void Graph<double>::ConstructFullSizeHessianAndBias();
-template void Graph<float>::MarginalizeSparseVerticesInHessianAndBias(TMat<float> &, TVec<float> &);
-template void Graph<double>::MarginalizeSparseVerticesInHessianAndBias(TMat<double> &, TVec<double> &);
+template bool Graph<float>::ConstructFullSizeHessianAndBias();
+template bool Graph<double>::ConstructFullSizeHessianAndBias();
+template bool Graph<float>::MarginalizeSparseVerticesInHessianAndBias(float, TMat<float> &, TVec<float> &);
+template bool Graph<double>::MarginalizeSparseVerticesInHessianAndBias(double, TMat<double> &, TVec<double> &);
 
 }  // namespace slam_solver

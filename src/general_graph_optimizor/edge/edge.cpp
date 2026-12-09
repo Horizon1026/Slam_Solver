@@ -1,5 +1,7 @@
 #include "edge.h"
 
+#include "slam_operations.h"
+
 namespace slam_solver {
 
 /* Specialized Template Class Declaration. */
@@ -13,6 +15,7 @@ Edge<Scalar>::Edge(int32_t residual_dim, int32_t vertex_num) {
     if (residual_.size() != residual_dim) {
         residual_.resize(residual_dim);
         information_.setIdentity(residual_dim, residual_dim);
+        sqrt_information_.setIdentity(residual_dim, residual_dim);
     }
     vertices_.assign(vertex_num, nullptr);
     jacobians_.resize(vertex_num);
@@ -22,12 +25,32 @@ Edge<Scalar>::Edge(int32_t residual_dim, int32_t vertex_num) {
     id_ = Edge<Scalar>::global_id_;
 }
 
+// Set information and update its square root.
+template <typename Scalar>
+void Edge<Scalar>::SetInformation(const TMat<Scalar> &information) {
+    information_ = information;
+    const auto symmetric_information = Scalar(0.5) * (information_ + information_.transpose());
+    Eigen::LLT<TMat<Scalar>> llt(symmetric_information);
+    if (llt.info() == Eigen::Success) {
+        sqrt_information_ = llt.matrixU();
+    } else {
+        // Factor positive-semidefinite information.
+        Eigen::SelfAdjointEigenSolver<TMat<Scalar>> eigen_solver(symmetric_information);
+        sqrt_information_ = eigen_solver.eigenvalues().cwiseMax(Scalar(0)).cwiseSqrt().asDiagonal() * eigen_solver.eigenvectors().transpose();
+    }
+}
+
+// Set the square root and update information.
+template <typename Scalar>
+void Edge<Scalar>::SetSquareRootInformation(const TMat<Scalar> &sqrt_information) {
+    sqrt_information_ = sqrt_information;
+    information_.noalias() = sqrt_information_.transpose() * sqrt_information_;
+}
+
 // Set vertex of this edge.
 template <typename Scalar>
 bool Edge<Scalar>::SetVertex(Vertex<Scalar> *vertex, uint32_t index) {
-    if (vertex == nullptr || index > vertices_.size() - 1) {
-        return false;
-    }
+    RETURN_FALSE_IF(vertex == nullptr || index > vertices_.size() - 1);
 
     vertices_[index] = vertex;
     jacobians_[index].setZero(residual_.rows(), vertices_[index]->GetIncrementDimension());
@@ -36,14 +59,10 @@ bool Edge<Scalar>::SetVertex(Vertex<Scalar> *vertex, uint32_t index) {
 
 template <typename Scalar>
 bool Edge<Scalar>::SetVertices(const std::vector<Vertex<Scalar> *> &vertices) {
-    if (vertices_.size() != vertices.size()) {
-        return false;
-    }
+    RETURN_FALSE_IF(vertices_.size() != vertices.size());
 
     for (const auto &vertex: vertices) {
-        if (vertex == nullptr) {
-            return false;
-        }
+        RETURN_FALSE_IF(vertex == nullptr);
     }
 
     // Copy vertices and resize jacobians.
@@ -99,7 +118,7 @@ bool Edge<Scalar>::SelfCheckJacobians() {
     // Compute residual and jacobian at linearized point.
     ComputeResidual();
     ComputeJacobians();
-    const TVec<Scalar> residual = residual_;
+    const auto &residual = residual_;
 
     // Compute residual at disturbance based on linearized point.
     std::vector<TVec<Scalar>> linearized_residuals;
@@ -149,7 +168,7 @@ void Edge<Scalar>::ComputeNumbericalJacobians() {
             vertex->RollbackParam();
             vertex->UpdateParam(dx);
             ComputeResidual();
-            const TVec<Scalar> residual_j = this->residual();
+            const auto &residual_j = this->residual();
 
             jacobians_[i].col(j) = (residual_i - residual_j) / eps * 0.5;
         }

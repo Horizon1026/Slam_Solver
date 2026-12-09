@@ -11,13 +11,9 @@ bool Marginalizor<Scalar>::MarginalizeHessianAndBias(const std::vector<Vertex<Sc
     reverse_residual_.resize(0);
 
     // Marginalize sparse vertices in information.
-    const int32_t sparse_size = problem_->full_size_of_sparse_vertices();
-    if (sparse_size > 0) {
-        problem_->MarginalizeSparseVerticesInHessianAndBias(reverse_hessian_, reverse_bias_);
-    } else {
-        reverse_hessian_ = problem_->hessian();
-        reverse_bias_ = problem_->bias();
-    }
+    reverse_hessian_ = problem_->hessian();
+    reverse_bias_ = problem_->bias();
+    RETURN_FALSE_IF(!problem_->MarginalizeSparseVerticesInHessianAndBias(Scalar(0), reverse_hessian_, reverse_bias_));
 
     // Move the matrix block which needs to be marginalized to the bound of hessian.
     for (const auto vertex: vertices) {
@@ -55,13 +51,13 @@ void Marginalizor<Scalar>::CreatePriorInformation(int32_t reverse_size, int32_t 
         // [ Hrr Hrm ] [ br ]
         // [ Hmr Hmm ] [ bm ]
         case SortMargedVerticesDirection::kSortAtBack: {
-            const TMat<Scalar> &&Hrr = reverse_hessian_.block(0, 0, reverse_size, reverse_size);
-            const TMat<Scalar> &&Hrm = reverse_hessian_.block(0, reverse_size, reverse_size, marge_size);
-            const TMat<Scalar> &&Hmr = reverse_hessian_.block(reverse_size, 0, marge_size, reverse_size);
+            const auto Hrr = reverse_hessian_.block(0, 0, reverse_size, reverse_size);
+            const auto Hrm = reverse_hessian_.block(0, reverse_size, reverse_size, marge_size);
+            const auto Hmr = reverse_hessian_.block(reverse_size, 0, marge_size, reverse_size);
             const TMat<Scalar> Hmm = 0.5 * (reverse_hessian_.block(reverse_size, reverse_size, marge_size, marge_size) +
                                             reverse_hessian_.block(reverse_size, reverse_size, marge_size, marge_size).transpose());
-            const TVec<Scalar> &&br = reverse_bias_.head(reverse_size);
-            const TVec<Scalar> &&bm = reverse_bias_.tail(marge_size);
+            const auto br = reverse_bias_.head(reverse_size);
+            const auto bm = reverse_bias_.tail(marge_size);
 
             ComputePriorBySchurComplement(Hrr, Hrm, Hmr, Hmm, br, bm);
             break;
@@ -71,13 +67,13 @@ void Marginalizor<Scalar>::CreatePriorInformation(int32_t reverse_size, int32_t 
         // [ Hrm Hrr ] [ br ]
         case SortMargedVerticesDirection::kSortAtFront:
         default: {
-            const TMat<Scalar> &&Hrr = reverse_hessian_.block(marge_size, marge_size, reverse_size, reverse_size);
-            const TMat<Scalar> &&Hrm = reverse_hessian_.block(marge_size, 0, reverse_size, marge_size);
-            const TMat<Scalar> &&Hmr = reverse_hessian_.block(0, marge_size, marge_size, reverse_size);
+            const auto Hrr = reverse_hessian_.block(marge_size, marge_size, reverse_size, reverse_size);
+            const auto Hrm = reverse_hessian_.block(marge_size, 0, reverse_size, marge_size);
+            const auto Hmr = reverse_hessian_.block(0, marge_size, marge_size, reverse_size);
             const TMat<Scalar> Hmm =
                 0.5 * (reverse_hessian_.block(0, 0, marge_size, marge_size) + reverse_hessian_.block(0, 0, marge_size, marge_size).transpose());
-            const TVec<Scalar> &&br = reverse_bias_.tail(reverse_size);
-            const TVec<Scalar> &&bm = reverse_bias_.head(marge_size);
+            const auto br = reverse_bias_.tail(reverse_size);
+            const auto bm = reverse_bias_.head(marge_size);
 
             ComputePriorBySchurComplement(Hrr, Hrm, Hmr, Hmm, br, bm);
             break;
@@ -93,13 +89,13 @@ void Marginalizor<Scalar>::CreatePriorInformationOnlyHessianAndBias(const TMat<S
         // [ Hrr Hrm ] [ br ]
         // [ Hmr Hmm ] [ bm ]
         case SortMargedVerticesDirection::kSortAtBack: {
-            const TMat<Scalar> &&Hrr = hessian.block(0, 0, reverse_size, reverse_size);
-            const TMat<Scalar> &&Hrm = hessian.block(0, reverse_size, reverse_size, marge_size);
-            const TMat<Scalar> &&Hmr = hessian.block(reverse_size, 0, marge_size, reverse_size);
+            const auto Hrr = hessian.block(0, 0, reverse_size, reverse_size);
+            const auto Hrm = hessian.block(0, reverse_size, reverse_size, marge_size);
+            const auto Hmr = hessian.block(reverse_size, 0, marge_size, reverse_size);
             const TMat<Scalar> Hmm = 0.5 * (hessian.block(reverse_size, reverse_size, marge_size, marge_size) +
                                             hessian.block(reverse_size, reverse_size, marge_size, marge_size).transpose());
-            const TVec<Scalar> &&br = bias.head(reverse_size);
-            const TVec<Scalar> &&bm = bias.tail(marge_size);
+            const auto br = bias.head(reverse_size);
+            const auto bm = bias.tail(marge_size);
 
             SchurComplement(Hrr, Hrm, Hmr, Hmm, br, bm, reverse_hessian_, reverse_bias_);
             break;
@@ -109,12 +105,12 @@ void Marginalizor<Scalar>::CreatePriorInformationOnlyHessianAndBias(const TMat<S
         // [ Hrm Hrr ] [ br ]
         case SortMargedVerticesDirection::kSortAtFront:
         default: {
-            const TMat<Scalar> &&Hrr = hessian.block(marge_size, marge_size, reverse_size, reverse_size);
-            const TMat<Scalar> &&Hrm = hessian.block(marge_size, 0, reverse_size, marge_size);
-            const TMat<Scalar> &&Hmr = hessian.block(0, marge_size, marge_size, reverse_size);
+            const auto Hrr = hessian.block(marge_size, marge_size, reverse_size, reverse_size);
+            const auto Hrm = hessian.block(marge_size, 0, reverse_size, marge_size);
+            const auto Hmr = hessian.block(0, marge_size, marge_size, reverse_size);
             const TMat<Scalar> Hmm = 0.5 * (hessian.block(0, 0, marge_size, marge_size) + hessian.block(0, 0, marge_size, marge_size).transpose());
-            const TVec<Scalar> &&br = bias.tail(reverse_size);
-            const TVec<Scalar> &&bm = bias.head(marge_size);
+            const auto br = bias.tail(reverse_size);
+            const auto bm = bias.head(marge_size);
 
             SchurComplement(Hrr, Hrm, Hmr, Hmm, br, bm, reverse_hessian_, reverse_bias_);
             break;
@@ -124,8 +120,9 @@ void Marginalizor<Scalar>::CreatePriorInformationOnlyHessianAndBias(const TMat<S
 
 // Compute prior information with schur complement.
 template <typename Scalar>
-void Marginalizor<Scalar>::ComputePriorBySchurComplement(const TMat<Scalar> &Hrr, const TMat<Scalar> &Hrm, const TMat<Scalar> &Hmr, const TMat<Scalar> &Hmm,
-                                                         const TVec<Scalar> &br, const TVec<Scalar> &bm) {
+void Marginalizor<Scalar>::ComputePriorBySchurComplement(Eigen::Ref<const TMat<Scalar>> Hrr, Eigen::Ref<const TMat<Scalar>> Hrm,
+                                                         Eigen::Ref<const TMat<Scalar>> Hmr, Eigen::Ref<const TMat<Scalar>> Hmm,
+                                                         Eigen::Ref<const TVec<Scalar>> br, Eigen::Ref<const TVec<Scalar>> bm) {
     RETURN_IF(this->problem() == nullptr);
     auto &prior_hessian = this->problem()->prior_hessian();
     auto &prior_bias = this->problem()->prior_bias();
@@ -140,13 +137,18 @@ void Marginalizor<Scalar>::ComputePriorBySchurComplement(const TMat<Scalar> &Hrr
     DecomposeHessianAndBias(prior_hessian, prior_bias, prior_jacobian, prior_residual, prior_jacobian_t_inv);
 }
 
+// Eliminate the marginalized Hessian block.
 template <typename Scalar>
-void Marginalizor<Scalar>::SchurComplement(const TMat<Scalar> &Hrr, const TMat<Scalar> &Hrm, const TMat<Scalar> &Hmr, const TMat<Scalar> &Hmm,
-                                           const TVec<Scalar> &br, const TVec<Scalar> &bm, TMat<Scalar> &hessian, TVec<Scalar> &bias) const {
+void Marginalizor<Scalar>::SchurComplement(Eigen::Ref<const TMat<Scalar>> Hrr, Eigen::Ref<const TMat<Scalar>> Hrm, Eigen::Ref<const TMat<Scalar>> Hmr,
+                                           Eigen::Ref<const TMat<Scalar>> Hmm, Eigen::Ref<const TVec<Scalar>> br, Eigen::Ref<const TVec<Scalar>> bm,
+                                           TMat<Scalar> &hessian, TVec<Scalar> &bias) const {
+    // Compute the elimination product.
     TMat<Scalar> Hmm_inv = slam_utility::Utility::Inverse(Hmm);
     TMat<Scalar> Hrm_Hmm_inv = Hrm * Hmm_inv;
-    hessian = Hrr - Hrm_Hmm_inv * Hmr;
-    bias = br - Hrm_Hmm_inv * bm;
+
+    // Evaluate aliased inputs before assignment.
+    hessian = (Hrr - Hrm_Hmm_inv * Hmr).eval();
+    bias = (br - Hrm_Hmm_inv * bm).eval();
 }
 
 // Decompose hessian and bias to be jacobian and residual.
@@ -154,15 +156,17 @@ template <typename Scalar>
 void Marginalizor<Scalar>::DecomposeHessianAndBias(TMat<Scalar> &hessian, TVec<Scalar> &bias, TMat<Scalar> &jacobian, TVec<Scalar> &residual,
                                                    TMat<Scalar> &jacobian_t_inv) {
     // Decompose prior hessian matrix.
-    const TMat<Scalar> symmetric_hessian = static_cast<Scalar>(0.5) * (hessian + hessian.transpose());
+    const auto symmetric_hessian = static_cast<Scalar>(0.5) * (hessian + hessian.transpose());
     Eigen::SelfAdjointEigenSolver<TMat<Scalar>> saes(symmetric_hessian);
-    const TVec<Scalar> S = TVec<Scalar>((saes.eigenvalues().array() > kZeroFloat).select(saes.eigenvalues().array(), 0));
-    const TVec<Scalar> S_inv = TVec<Scalar>((saes.eigenvalues().array() > kZeroFloat).select(saes.eigenvalues().array().inverse(), 0));
+    const auto S = (saes.eigenvalues().array() > kZeroFloat).select(saes.eigenvalues().array(), 0).matrix();
+    const auto S_inv = (saes.eigenvalues().array() > kZeroFloat).select(saes.eigenvalues().array().inverse(), 0).matrix();
+
+    // Cache eigenvalue square roots.
     const TVec<Scalar> S_sqrt = S.cwiseSqrt();
     const TVec<Scalar> S_inv_sqrt = S_inv.cwiseSqrt();
 
     // Calculate prior information, store them in graph problem.
-    const TMat<Scalar> eigen_vectors = saes.eigenvectors().transpose();
+    const auto eigen_vectors = saes.eigenvectors().transpose();
     jacobian_t_inv = S_inv_sqrt.asDiagonal() * eigen_vectors;
     residual = -jacobian_t_inv * bias;
     jacobian = S_sqrt.asDiagonal() * eigen_vectors;
@@ -267,14 +271,17 @@ template void Marginalizor<float>::CreatePriorInformation(int32_t, int32_t);
 template void Marginalizor<double>::CreatePriorInformation(int32_t, int32_t);
 template void Marginalizor<float>::CreatePriorInformationOnlyHessianAndBias(const TMat<float> &, const TVec<float> &, int32_t, int32_t);
 template void Marginalizor<double>::CreatePriorInformationOnlyHessianAndBias(const TMat<double> &, const TVec<double> &, int32_t, int32_t);
-template void Marginalizor<float>::ComputePriorBySchurComplement(const TMat<float> &, const TMat<float> &, const TMat<float> &, const TMat<float> &,
-                                                                 const TVec<float> &, const TVec<float> &);
-template void Marginalizor<double>::ComputePriorBySchurComplement(const TMat<double> &, const TMat<double> &, const TMat<double> &, const TMat<double> &,
-                                                                  const TVec<double> &, const TVec<double> &);
-template void Marginalizor<float>::SchurComplement(const TMat<float> &, const TMat<float> &, const TMat<float> &, const TMat<float> &, const TVec<float> &,
-                                                   const TVec<float> &, TMat<float> &, TVec<float> &) const;
-template void Marginalizor<double>::SchurComplement(const TMat<double> &, const TMat<double> &, const TMat<double> &, const TMat<double> &,
-                                                    const TVec<double> &, const TVec<double> &, TMat<double> &, TVec<double> &) const;
+template void Marginalizor<float>::ComputePriorBySchurComplement(Eigen::Ref<const TMat<float>>, Eigen::Ref<const TMat<float>>, Eigen::Ref<const TMat<float>>,
+                                                                 Eigen::Ref<const TMat<float>>, Eigen::Ref<const TVec<float>>, Eigen::Ref<const TVec<float>>);
+template void Marginalizor<double>::ComputePriorBySchurComplement(Eigen::Ref<const TMat<double>>, Eigen::Ref<const TMat<double>>,
+                                                                  Eigen::Ref<const TMat<double>>, Eigen::Ref<const TMat<double>>,
+                                                                  Eigen::Ref<const TVec<double>>, Eigen::Ref<const TVec<double>>);
+template void Marginalizor<float>::SchurComplement(Eigen::Ref<const TMat<float>>, Eigen::Ref<const TMat<float>>, Eigen::Ref<const TMat<float>>,
+                                                   Eigen::Ref<const TMat<float>>, Eigen::Ref<const TVec<float>>, Eigen::Ref<const TVec<float>>, TMat<float> &,
+                                                   TVec<float> &) const;
+template void Marginalizor<double>::SchurComplement(Eigen::Ref<const TMat<double>>, Eigen::Ref<const TMat<double>>, Eigen::Ref<const TMat<double>>,
+                                                    Eigen::Ref<const TMat<double>>, Eigen::Ref<const TVec<double>>, Eigen::Ref<const TVec<double>>,
+                                                    TMat<double> &, TVec<double> &) const;
 template void Marginalizor<float>::DecomposeHessianAndBias(TMat<float> &, TVec<float> &, TMat<float> &, TVec<float> &, TMat<float> &);
 template void Marginalizor<double>::DecomposeHessianAndBias(TMat<double> &, TVec<double> &, TMat<double> &, TVec<double> &, TMat<double> &);
 template bool Marginalizor<float>::DiscardPriorInformation(TMat<float> &, TVec<float> &, uint32_t, uint32_t);

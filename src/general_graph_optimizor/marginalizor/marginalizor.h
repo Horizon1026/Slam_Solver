@@ -74,13 +74,14 @@ private:
     // Create prior information, but only hessian and bias.
     void CreatePriorInformationOnlyHessianAndBias(const TMat<Scalar> &hessian, const TVec<Scalar> &bias, int32_t reverse_size, int32_t marge_size);
 
-    // Compute prior information with schur complement.
-    void ComputePriorBySchurComplement(const TMat<Scalar> &Hrr, const TMat<Scalar> &Hrm, const TMat<Scalar> &Hmr, const TMat<Scalar> &Hmm,
-                                       const TVec<Scalar> &br, const TVec<Scalar> &bm);
+    // Compute the Schur prior from block views.
+    void ComputePriorBySchurComplement(Eigen::Ref<const TMat<Scalar>> Hrr, Eigen::Ref<const TMat<Scalar>> Hrm, Eigen::Ref<const TMat<Scalar>> Hmr,
+                                       Eigen::Ref<const TMat<Scalar>> Hmm, Eigen::Ref<const TVec<Scalar>> br, Eigen::Ref<const TVec<Scalar>> bm);
 
     // Do schur complement.
-    void SchurComplement(const TMat<Scalar> &Hrr, const TMat<Scalar> &Hrm, const TMat<Scalar> &Hmr, const TMat<Scalar> &Hmm, const TVec<Scalar> &br,
-                         const TVec<Scalar> &bm, TMat<Scalar> &hessian, TVec<Scalar> &bias) const;
+    void SchurComplement(Eigen::Ref<const TMat<Scalar>> Hrr, Eigen::Ref<const TMat<Scalar>> Hrm, Eigen::Ref<const TMat<Scalar>> Hmr,
+                         Eigen::Ref<const TMat<Scalar>> Hmm, Eigen::Ref<const TVec<Scalar>> br, Eigen::Ref<const TVec<Scalar>> bm, TMat<Scalar> &hessian,
+                         TVec<Scalar> &bias) const;
 
     // Move the matrix block which needs to be margnalized to the bound of matrix.
     bool MoveMatrixBlocksNeedMarginalization(TMat<Scalar> &hessian, TVec<Scalar> &bias, uint32_t row_index, uint32_t dimension);

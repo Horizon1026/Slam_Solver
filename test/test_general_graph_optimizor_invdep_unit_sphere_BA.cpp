@@ -154,7 +154,8 @@ int main(int argc, char **argv) {
     ReportInfo("[Ticktock] Solve cost time " << tick_tock.TockTickInMillisecond() << " ms");
 
 // Show optimization result.
-#include "embeded_show_optimize_result.h" problem.VerticesInformation();
+#include "embeded_show_optimize_result.h"
+    problem.VerticesInformation();
     // problem.EdgesInformation();
 
     return 0;

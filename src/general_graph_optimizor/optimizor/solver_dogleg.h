@@ -45,15 +45,11 @@ private:
     Scalar radius_ = 0;
     Scalar alpha_ = 0;
 
-    // Parameters of schur complement.
+    // Dogleg step workspace.
     TVec<Scalar> dx_sd_;
     TVec<Scalar> dx_gn_;
     TVec<Scalar> diff_dx_sd_gn_;
-    TMat<Scalar> reverse_hessian_;
-    TVec<Scalar> reverse_bias_;
-    TVec<Scalar> reverse_dx_;
-    TVec<Scalar> marg_bias_;
-    TVec<Scalar> marg_dx_;
+    TVec<Scalar> bias_;
 };
 
 }  // namespace slam_solver

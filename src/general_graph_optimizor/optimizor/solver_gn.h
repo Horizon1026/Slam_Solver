@@ -43,13 +43,6 @@ private:
     // Parameters of GN solver.
     Scalar step_scale_ = 0;
     TVec<Scalar> dx_gn_;
-
-    // Parameters of schur complement.
-    TMat<Scalar> reverse_hessian_;
-    TVec<Scalar> reverse_bias_;
-    TVec<Scalar> reverse_dx_;
-    TVec<Scalar> marg_bias_;
-    TVec<Scalar> marg_dx_;
 };
 
 }  // namespace slam_solver

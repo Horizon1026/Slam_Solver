@@ -227,7 +227,7 @@ int main(int argc, char **argv) {
             std::unique_ptr<EdgePriorPosition<Scalar>> edge = std::make_unique<EdgePriorPosition<Scalar>>();
             edge->SetVertex(all_camera_pos[i].get(), 0);
             edge->observation() = cameras_pose[i].p_wc.cast<Scalar>();
-            edge->information() = TMat3<Scalar>::Identity() * 1e6f;
+            edge->SetInformation(TMat3<Scalar>::Identity() * 1e6f);
             edge->SelfCheck();
             prior_edges.emplace_back(std::move(edge));
         }

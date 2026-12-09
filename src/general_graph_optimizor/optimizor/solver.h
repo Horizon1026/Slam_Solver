@@ -19,6 +19,15 @@ public:
         kSvdSolver = 3,
     };
 
+    enum class TerminationType {
+        kNotStarted = 0,
+        kConverged = 1,
+        kMaxIterations = 2,
+        kTimeLimit = 3,
+        kFailure = 4,
+        kNoProgress = 5,
+    };
+
     struct Options {
         int32_t kMaxIteration = 30;
         Scalar kMaxConvergedSquaredStepLength = 1e-6;
@@ -43,8 +52,7 @@ public:
     // Initialize solver init value with first incremental function and so on.
     virtual void InitializeSolver() = 0;
 
-    // Construct incremental function, Hx = b or Jx = -r.
-    // Hx = b is default.
+    // Construct the selected linear system.
     virtual void ConstructIncrementalFunction();
 
     // Solve Hx=b, or Jx=-r, in order to get delta parameters.
@@ -60,11 +68,15 @@ public:
     // Check if the iteration converged.
     bool IsConvergedAfterUpdate(int32_t iter);
 
-    // Use PCG solver to solve linearlized function.
-    void SolveLinearlizedFunction(const TMat<Scalar> &A, const TVec<Scalar> &b, TVec<Scalar> &x);
+    // Solve A x = b with scaling and degeneracy handling.
+    bool SolveLinearSystem(const TMat<Scalar> &A, const TVec<Scalar> &b, TVec<Scalar> &x);
+
+    // Compute the full increment with optional damping.
+    bool ComputeLinearlizedIncrementalFunction(Scalar damp_lambda, TVec<Scalar> &increment);
 
     // Reference for member variables.
     Options &options() { return options_; }
+    bool &incremental_function_valid() { return incremental_function_valid_; }
     Graph<Scalar> *&problem() { return problem_; }
 
     Scalar &cost_at_linearized_point() { return cost_at_linearized_point_; }
@@ -76,6 +88,9 @@ public:
 
     // Const reference for member variables.
     const Options &options() const { return options_; }
+    const bool &incremental_function_valid() const { return incremental_function_valid_; }
+    const bool &linear_solve_retryable() const { return linear_solve_retryable_; }
+    TerminationType termination_type() const { return termination_type_; }
     const Graph<Scalar> *problem() const { return problem_; }
 
     const Scalar &cost_at_linearized_point() const { return cost_at_linearized_point_; }
@@ -86,19 +101,22 @@ public:
     const TVec<Scalar> &prior_residual_backup() const { return prior_residual_backup_; }
 
 private:
-    // Solve linear system with specified solver.
-    void SolveLinearSystem(const TMat<Scalar> &A, const TVec<Scalar> &b, TVec<Scalar> &x);
-    // Use PCG solver to solve linear system.
-    void SolvePcg(const TMat<Scalar> &A, const TVec<Scalar> &b, TVec<Scalar> &x);
-    // Eliminate degeneracy of the linear system.
-    void EliminateDegeneracy(const TMat<Scalar> &A, TVec<Scalar> &x);
+    // Execute the selected linear solver method.
+    bool SolveLinearSystemByMethod(const TMat<Scalar> &A, const TVec<Scalar> &b, TVec<Scalar> &x, bool normal_equation, bool preserve_rank = false);
 
-protected:
-    bool incremental_function_valid_ = true;
+    // Use PCG solver to solve linear system.
+    bool SolvePcg(const TMat<Scalar> &A, const TVec<Scalar> &b, TVec<Scalar> &x);
+
+    // Eliminate degeneracy of the linear system.
+    void EliminateDegeneracy(const TMat<Scalar> &A, TVec<Scalar> &x, bool normal_equation);
 
 private:
+    bool incremental_function_valid_ = true;
+    bool linear_solve_retryable_ = false;
+
     // General options for solver.
     Options options_;
+    TerminationType termination_type_ = TerminationType::kNotStarted;
 
     // The graph optimization problem to be solved.
     Graph<Scalar> *problem_ = nullptr;
@@ -109,6 +127,11 @@ private:
 
     // The increment of all parameters.
     TVec<Scalar> dx_;
+
+    // Dense and sparse solve workspace.
+    TVec<Scalar> dense_dx_;
+    TVec<Scalar> sparse_rhs_;
+    TVec<Scalar> sparse_dx_;
 
     // Backup for prior information.
     TVec<Scalar> prior_bias_backup_ = TVec3<Scalar>::Zero();

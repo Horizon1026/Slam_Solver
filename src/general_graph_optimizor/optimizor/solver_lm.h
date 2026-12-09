@@ -16,18 +16,16 @@ public:
         Scalar kInitLambda = 1e-7;
         Scalar kMaxLambda = 1e32;
         Scalar kMinLambda = 1e-10;
+        int32_t kMaxLinearSolveRetries = 10;
     };
 
 public:
     SolverLm(): Solver<Scalar>() {}
     virtual ~SolverLm() = default;
 
-    virtual void ConstructIncrementalFunction() override;
-
     // Initialize solver init value with first incremental function and so on.
     virtual void InitializeSolver() override;
 
-    // Jacobian/residual uses QR, or SVD when selected.
     // Solve Hx=b, or Jx=-r, in order to get delta parameters.
     virtual void SolveIncrementalFunction() override;
 
@@ -43,7 +41,8 @@ public:
     const Scalar &gain_ratio() const { return gain_ratio_; }
 
 private:
-    void EliminateJacobianDegeneracy(const TMat<Scalar> &jacobian, TVec<Scalar> &increment) const;
+    // Increase damping without changing the linearization or parameters.
+    bool IncreaseLambda();
 
     // Options for LM solver.
     SubOptions sub_options_;
@@ -52,11 +51,6 @@ private:
     Scalar lambda_ = 0;
     Scalar v_ = 0;
     Scalar gain_ratio_ = 0;
-
-    // Parameters of schur complement.
-    TVec<Scalar> reverse_dx_;
-    TVec<Scalar> marg_bias_;
-    TVec<Scalar> marg_dx_;
 };
 
 }  // namespace slam_solver
